@@ -134,3 +134,32 @@ input,select{font:400 1rem var(--body);color:var(--ink);background:rgba(255,255,
 .godeep[aria-expanded="true"] .chev{transform:rotate(90deg)}
 .deeper{display:flex;flex-direction:column;gap:inherit;margin-top:10px;padding-left:10px;border-left:1px solid rgba(226,189,106,.35)}
 .deeper > *{margin-bottom:16px}
+/* Chinese sky */
+.zyear{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center}
+.zg{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 14px;border:1px solid var(--brass);border-radius:14px;background:var(--brass-soft)}
+.zg .han,.person .han,.han.big{font:400 2.2rem/1.1 "Noto Serif SC","Songti SC",serif;color:var(--brass)}
+.zg small{font-size:.72rem;color:var(--muted);white-space:nowrap}
+.pill.me{border-color:var(--brass);background:var(--brass-soft)}
+.pill.me .han{color:var(--brass)}
+.dmbox{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start;padding:14px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
+.dmbox .han.big{font-size:3rem;line-height:1}
+.dmbox h3{font-size:1.5rem;font-style:italic;color:var(--brass)}
+.dmbox p{margin:6px 0 0}
+details.more summary,details.person summary{cursor:pointer;list-style:none}
+details.more summary::-webkit-details-marker,details.person summary::-webkit-details-marker{display:none}
+details.more summary{color:var(--brass);font:400 .72rem var(--caps);letter-spacing:.12em;text-transform:uppercase}
+details.more summary::after{content:" ›"}
+details.more[open] summary{margin-bottom:10px}
+details.person{border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:rgba(255,255,255,.03)}
+details.person summary{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center}
+details.person .han{font-size:1.8rem}
+details.person .pn{display:flex;flex-direction:column;min-width:0}
+details.person .pn small{color:var(--muted);font-size:.8rem}
+details.person[open] summary{margin-bottom:10px;border-bottom:1px solid var(--line);padding-bottom:10px}
+details.person p{margin:8px 0}
+.addp{display:grid;grid-template-columns:1fr 1fr auto;gap:8px}
+.pact{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.pact .note{word-break:break-all}
+.sm{padding:8px 14px;font-size:.66rem}
+.zgrid{align-items:start}
+@media (max-width:480px){.addp{grid-template-columns:1fr 1fr}.addp button{grid-column:1/-1}.pillars.xl{grid-template-columns:repeat(2,1fr)}details.person summary{grid-template-columns:auto 1fr}details.person summary .chip{grid-column:2;justify-self:start}}

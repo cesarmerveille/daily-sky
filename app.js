@@ -115,7 +115,9 @@
   // ---------- Simple view: plain language ----------
   function modeSwitch() { const s = profile.mode === "simple"; return `<div class="modesw" role="group" aria-label="Reading depth"><button data-m="simple" aria-pressed="${s}">Essential</button><button data-m="full" aria-pressed="${!s}">Deeper</button></div>`; }
   function bindSwitch() { document.querySelectorAll(".modesw button").forEach(b => b.onclick = () => { if (profile.mode === b.dataset.m) return; profile.mode = b.dataset.m; save(profile); render(); scrollTo({ top: 0 }); }); }
-  const DEEP_LABEL = { good: "the signals behind this", times: "hour by hour", moon: "the Moon's cycle", number: "all the numbers", week: "your chart", about: "your full design" };
+  const DEEP_LABEL = { good: "the signals behind this", times: "hour by hour", moon: "the Moon's cycle", number: "all the numbers", week: "your chart", about: "your full design", chinese: "the Chinese chart" };
+  const Z = ZODIAC, zctx = M => ({ natalBZ, profile, M, tz: profile.tz });
+  function rerenderAt(what) { render(); const t = document.getElementById("addPerson"); if (what === "people" && t) t.closest("section").scrollIntoView({ block: "start" }); }
   function renderSimple(M) {
     const deep = k => `<div class="deepwrap"><button class="godeep" data-k="${k}">Go deeper <span class="note">· ${DEEP_LABEL[k]}</span> <span class="chev">›</span></button></div>`;
     const S = L.simple, U = M.lun;
@@ -195,9 +197,14 @@ ${deep("week")}
     <li><span class="t">Decisions</span><span>${esc(S.types[natal.type] || "")}</span></li>
   </ul></section>
 ${deep("about")}
+<div class="orn">Chinese sky</div>
+${Z.yearHTML(zctx(M), true)}
+${Z.pillarsHTML(zctx(M), true)}
+${deep("chinese")}
+${Z.peopleHTML(zctx(M), true)}
 <p class="note" style="text-align:center;margin:6px 0 0">Based on astrology, numerology, Human Design and the Chinese calendar, calculated for your birth chart. Treat it as a gentle nudge, not a prediction.</p>
 <div class="orn">✦</div>`;
-    drawMoon(M.moon); drawMandala(); bindSwitch();
+    drawMoon(M.moon); drawMandala(); bindSwitch(); Z.bind(zctx(M), rerenderAt);
     app.querySelectorAll(".godeep").forEach(b => b.onclick = () => { profile.mode = "full"; save(profile); render(); const t = document.querySelector(`[data-deep="${b.dataset.k}"]`); if (t) t.scrollIntoView({ block: "start" }); });
   }
 
@@ -325,13 +332,19 @@ ${M.lun ? (() => { const U = M.lun, LL = L.lunar, df = o => new Intl.DateTimeFor
   <h3 style="font-style:italic">Next eclipses</h3><ul class="rows">${U.eclipses.map(x => `<li><span class="t">${dt(x.date)}</span><span><b>${x.type[0].toUpperCase() + x.type.slice(1)} eclipse</b> at ${E.fmtLon(x.lon)}${x.type.startsWith("solar") ? (x.local ? ` · ${x.local}% covered from ${esc(M.home.name)}` : ` · not visible from ${esc(M.home.name)}`) : ""}<br><span class="note">${hits(x.hits)}</span></span></li>`).join("")}</ul>
   ${blue.length ? `<p class="note">Blue moon (second full Moon in a month): ${blue.map(dt).join(", ")}.</p>` : ""}
   <p class="note"><b>Evidence check.</b> ${LL.evidence}</p></section>`; })() : ""}
+<div class="orn">Chinese sky</div>
+<section class="grid2 zgrid">
+${Z.yearHTML(zctx(M), false)}
+${Z.pillarsHTML(zctx(M), false)}
+</section>
+${Z.peopleHTML(zctx(M), false)}
 <div class="orn">✦</div>
 <footer data-deep="about">
   <p><b>Calculated</b> on this phone with Astronomy Engine (positions within about 0.01° of the Swiss Ephemeris). Planet positions, gates, aspects, numbers and pillars are exact arithmetic.</p>
   <p><b>Interpreted:</b> none of these systems has shown predictive power in controlled tests. Use them as a structured prompt for attention.</p>
 </footer>`;
     drawWheel(M); drawBodygraph(M); drawHex(tri); drawMoon(M.moon); if (M.lun) drawLunar(M.lun); drawTimeline(M, isToday); drawMandala();
-    bindSwitch();
+    bindSwitch(); Z.bind(zctx(M), rerenderAt);
   }
 
   function drawLunar(U) {
@@ -450,6 +463,8 @@ ${M.lun ? (() => { const U = M.lun, LL = L.lunar, df = o => new Intl.DateTimeFor
     computeNatal(); sel = ymdIn(profile.tz); lastAuto = sel; render();
   }
   addEventListener("resize", () => { clearTimeout(window.__rs); window.__rs = setTimeout(stars, 200); });
+  const imported = ZODIAC.importFromHash();
   stars(); start();
+  if (imported && profile) setTimeout(() => rerenderAt("people"), 50);
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => { });
 })();
