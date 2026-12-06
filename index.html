@@ -11,8 +11,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Cinzel:wght@400&family=Jost:wght@300;400;500&display=swap">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Cinzel:wght@400&family=Jost:wght@300;400;500&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <canvas id="stars" aria-hidden="true"></canvas>
@@ -26,6 +27,8 @@
 </nav>
 
 <main class="wrap" id="app"></main>
+<p class="buildline" id="buildline"></p>
+<div class="updbar" id="updbar" hidden><span>A new version of Daily Sky is ready.</span><button type="button" class="gold" id="updbtn">Refresh</button></div>
 
 <dialog id="setup">
   <form id="setupForm" method="dialog">
@@ -49,15 +52,23 @@
     <label>Where you live (time zone) <input id="f-tz" required placeholder="Europe/Berlin"></label>
     <label>Style <select id="f-mode"><option value="simple">Essential: plain language</option><option value="full">Deeper: all the systems</option></select></label>
     <label>Link to your written daily reading (optional) <input id="f-link" type="url" placeholder="https://claude.ai/artifact/…"></label>
+    <fieldset class="sync">
+      <legend>Same results on phone and computer</legend>
+      <p class="note">Each device keeps its own copy of your birth data. Copy this device's code, send it to yourself, and paste it on the other device. The code holds your profile and your people list. It never touches a server, but whoever sees the code can read your birth data.</p>
+      <div class="actions left"><button type="button" class="ghost" id="copyCode">Copy my code</button><button type="button" class="ghost" id="shareCode">Share…</button></div>
+      <label>Paste a code from your other device <input id="f-code" autocomplete="off" placeholder="Paste here"></label>
+      <div class="actions left"><button type="button" class="ghost" id="loadCode">Load this code</button><span class="note" id="codeMsg"></span></div>
+      <p class="note" id="checkLine"></p>
+    </fieldset>
     <div class="actions"><button type="button" id="cancelSetup" class="ghost">Cancel</button><button type="submit" class="gold">Save</button></div>
   </form>
 </dialog>
 
 <script src="astronomy.browser.min.js"></script>
-<script src="engine.js?v=12"></script>
-<script src="lore.js?v=12"></script>
-<script src="cities.js?v=12"></script>
-<script src="chinese.js?v=12"></script>
-<script src="app.js?v=12"></script>
+<script src="engine.js?v=13"></script>
+<script src="lore.js?v=13"></script>
+<script src="cities.js?v=13"></script>
+<script src="chinese.js?v=13"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>

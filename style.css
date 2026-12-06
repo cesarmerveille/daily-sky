@@ -163,3 +163,10 @@ details.person p{margin:8px 0}
 .sm{padding:8px 14px;font-size:.66rem}
 .zgrid{align-items:start}
 @media (max-width:480px){.addp{grid-template-columns:1fr 1fr}.addp button{grid-column:1/-1}.pillars.xl{grid-template-columns:repeat(2,1fr)}details.person summary{grid-template-columns:auto 1fr}details.person summary .chip{grid-column:2;justify-self:start}}
+
+.buildline{position:relative;z-index:1;text-align:center;font-size:.72rem;color:var(--muted);opacity:.8;margin:8px 0 0}
+.updbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));z-index:20;display:flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--brass);border-radius:999px;padding:8px 8px 8px 18px;font-size:.85rem;box-shadow:0 8px 30px rgba(0,0,0,.5);width:max-content;max-width:calc(100vw - 24px)}
+.updbar[hidden]{display:none}
+.sync{border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;margin:4px 0 0}
+.sync legend{font:400 .72rem var(--caps);letter-spacing:.14em;text-transform:uppercase;color:var(--brass);padding:0 6px}
+.actions.left{justify-content:flex-start;flex-wrap:wrap;align-items:center}

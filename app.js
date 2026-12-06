@@ -17,9 +17,22 @@
   const save = p => { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch (e) { } };
   let profile = load(), natal = null, natalBZ = null;
   // URL #setup=... lets the profile travel in a link that never reaches a server
+  const VERSION = 13;
+  // Transfer code: profile + people list, base64 text. Travels only by copy/paste or in a link's #hash, never to a server.
+  const encodeCode = () => btoa(encodeURIComponent(JSON.stringify({ v: 1, profile, people: ZODIAC.people.load() })));
+  function applyCode(txt) {
+    let raw = String(txt || "").trim(); const h = raw.match(/#p=([^&\s]+)/); if (h) raw = h[1];
+    const obj = JSON.parse(decodeURIComponent(atob(raw.replace(/\s/g, ""))));
+    const p = obj && obj.profile ? obj.profile : obj; // old links held the profile alone
+    if (!p || !p.date || !p.time || !p.btz || !p.tz || !isFinite(+p.lat) || !isFinite(+p.lon)) throw new Error("bad code");
+    profile = p; save(p);
+    if (Array.isArray(obj.people)) { const cur = ZODIAC.people.load(), seen = new Set(cur.map(x => x.name + "|" + x.date)); obj.people.forEach(x => { if (x && x.name && x.date && !seen.has(x.name + "|" + x.date)) cur.push(x); }); ZODIAC.people.save(cur); }
+  }
+  // Short fingerprint of the birth data: same code on two devices = same calculation input.
+  function checkCode(p) { const s = [p.date, p.time, (+p.lat).toFixed(3), (+p.lon).toFixed(3), p.btz, p.tz].join("|"); let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36).toUpperCase().slice(-4); }
   try {
     const m = location.hash.match(/^#p=(.+)$/);
-    if (m) { profile = JSON.parse(decodeURIComponent(atob(m[1]))); save(profile); history.replaceState(null, "", location.pathname); }
+    if (m) { applyCode(m[1]); history.replaceState(null, "", location.pathname); }
   } catch (e) { }
 
   function ymdIn(tz, d = new Date()) { const p = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d).split("-").map(Number); return p; }
@@ -442,6 +455,9 @@ ${Z.peopleHTML(zctx(M), false)}
     const p = profile || {};
     $("#f-name").value = p.name || ""; $("#f-date").value = p.date || ""; $("#f-time").value = p.time || ""; $("#f-lat").value = p.lat ?? ""; $("#f-lon").value = p.lon ?? ""; $("#f-btz").value = p.btz || ""; $("#f-tz").value = p.tz || Intl.DateTimeFormat().resolvedOptions().timeZone; $("#f-link").value = p.link || ""; $("#f-mode").value = p.mode || (first ? "simple" : "full");
     $("#cancelSetup").hidden = !!first;
+    $("#copyCode").disabled = $("#shareCode").disabled = !profile; $("#f-code").value = ""; $("#codeMsg").textContent = "";
+    $("#checkLine").textContent = profile ? `This device: ${profile.name}, check code ${checkCode(profile)}, ${profile.mode === "simple" ? "Essential" : "Deeper"} style, version ${VERSION}. The other device should show the same check code.` : "";
+    $("#shareCode").hidden = !navigator.share;
     dlg.showModal();
   }
   $("#setupForm").addEventListener("submit", e => {
@@ -451,6 +467,10 @@ ${Z.peopleHTML(zctx(M), false)}
     profile = p; save(p); $("#setup").close(); start();
   });
   $("#cancelSetup").onclick = () => $("#setup").close();
+  const msg = t => { $("#codeMsg").textContent = t; };
+  $("#copyCode").onclick = async () => { const c = encodeCode(); try { await navigator.clipboard.writeText(c); msg("Copied. Paste it on your other device."); } catch (e) { $("#f-code").value = c; $("#f-code").select(); msg("Select and copy the code in the box."); } };
+  $("#shareCode").onclick = () => { navigator.share({ title: "Daily Sky code", text: encodeCode() }).catch(() => { }); };
+  $("#loadCode").onclick = () => { try { applyCode($("#f-code").value); $("#setup").close(); start(); } catch (e) { msg("That code could not be read. Copy it again in full."); } };
   $("#settingsBtn").onclick = () => openSetup(false);
   const shift = n => { const t = new Date(Date.UTC(sel[0], sel[1] - 1, sel[2] + n)); sel = [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()]; render(); scrollTo({ top: 0 }); };
   $("#prev").onclick = () => shift(-1); $("#next").onclick = () => shift(1);
@@ -460,11 +480,28 @@ ${Z.peopleHTML(zctx(M), false)}
   let lastAuto = [];
   function start() {
     if (!profile) { $("#app").innerHTML = `<div class="welcome"><h1>Daily Sky</h1><p class="note">Astrology, Human Design, numerology, BaZi and the I Ching, calculated on your phone for any day.</p><button class="gold" id="begin">Enter your birth data</button></div>`; $("#begin").onclick = () => openSetup(true); return; }
-    computeNatal(); sel = ymdIn(profile.tz); lastAuto = sel; render();
+    computeNatal(); sel = ymdIn(profile.tz); lastAuto = sel; render(); buildLine();
   }
+  function buildLine() { $("#buildline").textContent = `Daily Sky v${VERSION}` + (profile ? ` · ${profile.name} · check code ${checkCode(profile)}` : ""); }
   addEventListener("resize", () => { clearTimeout(window.__rs); window.__rs = setTimeout(stars, 200); });
   const imported = ZODIAC.importFromHash();
   stars(); start();
   if (imported && profile) setTimeout(() => rerenderAt("people"), 50);
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => { });
+  buildLine();
+  // Updates: check for a new version at launch and every time the app comes back to the screen.
+  // A new version takes over at once; if the person is mid-read we offer a Refresh button instead of reloading under them.
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+    const hadCtrl = !!navigator.serviceWorker.controller; let resumedAt = Date.now(), reloading = false;
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
+      const check = () => reg.update().catch(() => { });
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) { resumedAt = Date.now(); check(); } });
+      setInterval(check, 60 * 60e3);
+    }).catch(() => { });
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadCtrl || reloading) return;
+      if (document.hidden || Date.now() - resumedAt < 4000) { reloading = true; location.reload(); return; }
+      $("#updbar").hidden = false;
+    });
+    $("#updbtn").onclick = () => { reloading = true; location.reload(); };
+  }
 })();
