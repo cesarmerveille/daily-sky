@@ -17,7 +17,7 @@
   const save = p => { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch (e) { } };
   let profile = load(), natal = null, natalBZ = null;
   // URL #setup=... lets the profile travel in a link that never reaches a server
-  const VERSION = 13;
+  const VERSION = 14;
   // Transfer code: profile + people list, base64 text. Travels only by copy/paste or in a link's #hash, never to a server.
   const encodeCode = () => btoa(encodeURIComponent(JSON.stringify({ v: 1, profile, people: ZODIAC.people.load() })));
   function applyCode(txt) {
@@ -34,6 +34,40 @@
     const m = location.hash.match(/^#p=(.+)$/);
     if (m) { applyCode(m[1]); history.replaceState(null, "", location.pathname); }
   } catch (e) { }
+
+  // ---------- published reading (one source of truth) ----------
+  // The daily run writes the finished reading, encrypted, to the repo's `readings` branch. Only a phone holding the
+  // reading key can open it; decryption happens here, nothing is sent anywhere. Without a key, or on a day with no
+  // published reading, the app calculates its own reading as before.
+  const RKEY = "dailysky.rkey";
+  try {
+    const m = location.hash.match(/^#k=([\w-]{16,})$/);
+    if (m) { localStorage.setItem(RKEY, m[1]); if (profile) { profile.rkey = m[1]; save(profile); } history.replaceState(null, "", location.pathname); }
+  } catch (e) { }
+  if (profile && !profile.rkey) { const k = localStorage.getItem(RKEY); if (k) { profile.rkey = k; save(profile); } }
+  const PUB_BASE = "https://raw.githubusercontent.com/cesarmerveille/daily-sky/readings/r/";
+  const pubMem = {};
+  const ub64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  async function sha256hex(s) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
+  async function decryptPub(blob, secret) {
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveKey"]);
+    const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: ub64(blob.salt), iterations: blob.iter }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(blob.iv) }, key, ub64(blob.ct))));
+  }
+  // Returns the decrypted reading for a date, or null. Keeps the encrypted copy for offline use.
+  async function loadPub(ds) {
+    const k = profile && profile.rkey; if (!k || !crypto.subtle) return null;
+    const mk = k + ds; if (pubMem[mk]) return pubMem[mk];
+    const LS = "dailysky.pub." + ds;
+    let blob = null;
+    try { const r = await fetch(PUB_BASE + (await sha256hex("dailysky-id:" + k)).slice(0, 16) + "/" + ds + ".json", { cache: "no-cache" }); if (r.ok) { blob = await r.json(); try { localStorage.setItem(LS, JSON.stringify(blob)); } catch (e) { } } } catch (e) { }
+    if (!blob) { try { blob = JSON.parse(localStorage.getItem(LS)); } catch (e) { } }
+    if (!blob) return null;
+    try { const P = await decryptPub(blob, k); if (P.date === ds && (!P.for || P.for === profile.date)) pubMem[mk] = P; } catch (e) { }
+    try { Object.keys(localStorage).filter(x => x.startsWith("dailysky.pub.") && x < "dailysky.pub." + new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10)).forEach(x => localStorage.removeItem(x)); } catch (e) { }
+    return pubMem[mk] || null;
+  }
+  const pubBadge = () => `<p class="pubbadge">✦ Your written reading for today · the same on every device</p>`;
 
   function ymdIn(tz, d = new Date()) { const p = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d).split("-").map(Number); return p; }
   function hmIn(tz, d) { return new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d); }
@@ -96,28 +130,48 @@
     const upcoming = E.upcoming(natal, start, 12).filter(u => u.date > start);
     contacts.sort((a, b) => a.min - b.min);
     // ---------- signals & themes ----------
-    const sig = [];
-    const strong = asp.filter(a => a.t !== "Moon").slice(0, 3);
-    strong.forEach(a => sig.push({ sys: "Astrology", theme: L.planets[a.t][0], hard: ["square", "opposite"].includes(a.aspect) || (a.aspect === "conjunct" && ["Saturn", "Pluto", "Mars", "Uranus", "Neptune"].includes(a.t)), txt: `${a.t} ${a.aspect} ${nm(a.n)} (${a.orb.toFixed(2)}°)`, caution: L.planets[a.t][2] }));
+    // Each signal carries a weight. Slow transits (Jupiter and beyond) last weeks or months, so they get a small
+    // weight: they colour the background but must not pick the same headline every day. What changes daily
+    // (Moon, fast planets, numerology, the Chinese day) carries the most weight. `why` is plain language for Essential.
+    const sig = [], S_ = L.simple;
+    const SPEED = { Sun: 1.6, Mercury: 1.6, Venus: 1.6, Mars: 1.4, Jupiter: 0.7, Saturn: 0.7, Uranus: 0.4, Neptune: 0.4, Pluto: 0.4, NNode: 0.4 };
+    const ORBS = { Sun: 2, Mercury: 2, Venus: 2, Mars: 2, Jupiter: 2, Saturn: 1.5, Uranus: 1.5, Neptune: 1.5, Pluto: 1.5, NNode: 1 };
+    const isHard = a => ["square", "opposite"].includes(a.aspect) || (a.aspect === "conjunct" && ["Saturn", "Pluto", "Mars", "Uranus", "Neptune"].includes(a.t));
+    asp.filter(a => a.t !== "Moon" && SPEED[a.t]).map(a => ({ a, w: SPEED[a.t] * (0.5 + 0.5 * (1 - a.orb / ORBS[a.t])) })).sort((x, y) => y.w - x.w).slice(0, 4)
+      .forEach(({ a, w }) => sig.push({ sys: "Astrology", w, theme: L.planets[a.t][0], hard: isHard(a), txt: `${a.t} ${a.aspect} ${nm(a.n)} (${a.orb.toFixed(2)}°)${SPEED[a.t] < 1 ? " · background" : ""}`, caution: L.planets[a.t][2], why: S_.planets[a.t] ? `${S_.planets[a.t]} touching ${S_.points[a.n] || nm(a.n)}` : null, p: a.t }));
+    const moonSign = Math.floor(E.norm(tr.Moon.lon) / 30);
+    sig.push({ sys: "Astrology", w: 1.5, theme: L.simple.moonTheme[moonSign], txt: `Moon in ${E.SIGNS[moonSign]}`, why: `the Moon in ${E.SIGNS[moonSign]}` });
+    const mA = asp.filter(a => a.t === "Moon" && L.planets[a.n]).sort((x, y) => x.orb - y.orb)[0];
+    if (mA) sig.push({ sys: "Astrology", w: 1, theme: L.planets[mA.n][0], hard: ["square", "opposite"].includes(mA.aspect), txt: `Moon ${mA.aspect} ${nm(mA.n)} (${mA.orb.toFixed(1)}°)`, why: `the Moon touching ${S_.points[mA.n] || nm(mA.n)}` });
     const sunGate = trAct.Sun.gate;
-    sig.push({ sys: "Human Design", theme: L.gateTheme[sunGate] || L.centerTheme[E.centerOf(sunGate)], txt: `Sun in gate ${sunGate}.${trAct.Sun.line} (${L.gates[sunGate]})${natalG.has(sunGate) ? ", your own gate" : ""}` });
+    sig.push({ sys: "Human Design", w: 1, theme: L.gateTheme[sunGate] || L.centerTheme[E.centerOf(sunGate)], txt: `Sun in gate ${sunGate}.${trAct.Sun.line} (${L.gates[sunGate]})${natalG.has(sunGate) ? ", your own gate" : ""}`, why: "this week's energy pattern" });
+    // body cycle: only its extremes count, as a nudge toward rest or effort
+    if (bio && bio.physical <= -0.8) sig.push({ sys: "Biorhythm", w: 1.2, theme: "Reflection", txt: `Physical ${Math.round(bio.physical * 100)}`, why: "your body's low point in its monthly cycle", hard: true, caution: "pushing a tired body" });
+    else if (bio && bio.physical >= 0.8) sig.push({ sys: "Biorhythm", w: 0.8, theme: "Action", txt: `Physical +${Math.round(bio.physical * 100)}`, why: "your body's high point in its monthly cycle" });
+    const moonGate = trAct.Moon.gate;
+    sig.push({ sys: "Human Design", w: 0.7, theme: L.gateTheme[moonGate] || L.centerTheme[E.centerOf(moonGate)], txt: `Moon in gate ${moonGate} (${L.gates[moonGate]}) at noon`, why: null });
     const fast = ["Sun", "Earth", "Moon", "Mercury", "Venus", "Mars"];
     const newCenters = [...dayDef].filter(c => !natDef.has(c));
+    // centres switched on today by a fast-moving body (Moon, Sun, inner planets), as opposed to weeks-long outer-planet wiring
+    const fastCenters = [...new Set(E.channelsOf(comb).filter(c => !natCh.has(key(c)) && Object.entries(trAct).some(([k, v]) => ["Moon", "Sun", "Earth", "Mercury"].includes(k) && c.includes(v.gate) && !natalG.has(v.gate))).flatMap(c => c.map(E.centerOf)))].filter(c => !natDef.has(c));
     completed.forEach(c => {
       const by = Object.entries(trAct).filter(([k, v]) => c.includes(v.gate) && !natalG.has(v.gate)).map(([k]) => k);
       const cs = c.map(E.centerOf);
       const opened = cs.filter(x => !natDef.has(x));
-      if (by.some(b => fast.includes(b))) sig.push({ sys: "Human Design", theme: opened.length ? L.centerTheme[opened[0]] : L.centerTheme[cs[0]], txt: `${by.join(" & ")} completes ${c.join("–")} ${L.channels[c.join("-")]}`, hard: opened.length > 0, caution: opened.length ? `borrowed ${L.centerMeaning[opened[0]]} (your ${opened[0] === "SolarPlexus" ? "Solar Plexus" : opened[0]} is normally open)` : null });
+      if (by.some(b => fast.includes(b))) sig.push({ sys: "Human Design", w: 1.2, why: opened.length ? "a borrowed burst of energy" : "an extra connection in your energy", theme: opened.length ? L.centerTheme[opened[0]] : L.centerTheme[cs[0]], txt: `${by.join(" & ")} completes ${c.join("–")} ${L.channels[c.join("-")]}`, hard: opened.length > 0, caution: opened.length ? `borrowed ${L.centerMeaning[opened[0]]} (your ${opened[0] === "SolarPlexus" ? "Solar Plexus" : opened[0]} is normally open)` : null });
     });
-    sig.push({ sys: "Numerology", theme: L.numTheme[num.personalDay], txt: `Personal Day ${num.personalDay} · Month ${num.personalMonth} · Year ${num.personalYear}${num.personalYearFull !== num.personalYear ? ` (${num.personalYearFull}/${num.personalYear})` : ""}` });
-    sig.push({ sys: "BaZi", theme: L.godTheme[god], txt: `${bz.day.name} day: ${god} for your ${E.STEM_EL[natalBZ.day.stem]}`, hard: rel === "Clash" || rel === "Harm", caution: rel === "Clash" || rel === "Harm" ? `friction with people close to you (${rel.toLowerCase()} with your day branch)` : null });
-    const score = {}; sig.forEach(s => { if (s.theme) score[s.theme] = (score[s.theme] || 0) + 1; });
-    const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]);
+    sig.push({ sys: "Numerology", w: 1.2, why: `your number today (${num.personalDay})`, theme: L.numTheme[num.personalDay], txt: `Personal Day ${num.personalDay} · Month ${num.personalMonth} · Year ${num.personalYear}${num.personalYearFull !== num.personalYear ? ` (${num.personalYearFull}/${num.personalYear})` : ""}` });
+    sig.push({ sys: "BaZi", w: 1.2, why: "the Chinese calendar day", theme: L.godTheme[god], txt: `${bz.day.name} day: ${god} for your ${E.STEM_EL[natalBZ.day.stem]}`, hard: rel === "Clash" || rel === "Harm", caution: rel === "Clash" || rel === "Harm" ? `friction with people close to you (${rel.toLowerCase()} with your day branch)` : null });
+    const score = {}; sig.forEach(s => { if (s.theme) score[s.theme] = (score[s.theme] || 0) + s.w; });
+    const ranked = Object.entries(score).map(([t, v]) => [t, Math.round(v * 10) / 10]).sort((a, b) => b[1] - a[1]);
     const systemsPer = t => [...new Set(sig.filter(s => s.theme === t).map(s => s.sys))];
-    const cautions = sig.filter(s => s.hard && s.caution);
+    const whyPlain = t => { const seen = new Set(); return sig.filter(s => s.theme === t && s.why).sort((a, b) => b.w - a.w).filter(s => !s.p || (!seen.has(s.p) && seen.add(s.p))).slice(0, 3).map(s => s.why); };
+    const drivers = t => { const d = sig.filter(s => s.theme === t).sort((a, b) => b.w - a.w).slice(0, 3).map(s => s.txt.replace(/ \(.*$/, "").replace(/ · .*$/, "")); return d.length ? ` (${d.join(", ")})` : ""; };
+    const cautions = sig.filter(s => s.hard && s.caution).sort((a, b) => b.w - a.w);
+    const dayIdx = Math.floor(Date.UTC(y, m - 1, d) / 864e5);
     const home = homeLoc(); const ph = E.planetaryHours(y, m, d, tz, home.lat, home.lon);
     let lun = null; try { lun = E.lunarCycles(noon, natal, home.lat, home.lon); } catch (e) { console.warn(e); }
-    return { home, ph, y, m, d, noon, start, end, tr, asp, trAct, completed, transitOnly, newCenters, dayDef, num, bz, god, rel, moon, lun, moonTl, bio, contacts, upcoming, sig, ranked, systemsPer, cautions };
+    return { home, ph, y, m, d, noon, start, end, tr, asp, trAct, completed, transitOnly, newCenters, dayDef, num, bz, god, rel, moon, lun, moonTl, bio, contacts, upcoming, sig, ranked, systemsPer, cautions, whyPlain, drivers, dayIdx, fastCenters };
   }
 
   // ---------- render helpers ----------
@@ -131,7 +185,7 @@
   const DEEP_LABEL = { good: "the signals behind this", times: "hour by hour", moon: "the Moon's cycle", number: "all the numbers", week: "your chart", about: "your full design", chinese: "the Chinese chart" };
   const Z = ZODIAC, zctx = M => ({ natalBZ, profile, M, tz: profile.tz });
   function rerenderAt(what) { render(); const t = document.getElementById("addPerson"); if (what === "people" && t) t.closest("section").scrollIntoView({ block: "start" }); }
-  function renderSimple(M) {
+  function renderSimple(M, P) {
     const deep = k => `<div class="deepwrap"><button class="godeep" data-k="${k}">Go deeper <span class="note">· ${DEEP_LABEL[k]}</span> <span class="chev">›</span></button></div>`;
     const S = L.simple, U = M.lun;
     const tf = (d, o) => new Intl.DateTimeFormat("en-GB", Object.assign({ timeZone: profile.tz }, o)).format(d);
@@ -143,19 +197,25 @@
     // good-for list: what to do, concretely, and why today
     const cap = x => x ? x[0].toUpperCase() + x.slice(1) : "";
     const andList = xs => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs.at(-1);
-    const why = t => { const n = M.systemsPer(t).length; return `<span class="note">${n >= 3 ? "The strongest message of the day." : n === 2 ? "A clear message today." : "A quieter hint."}</span>`; };
+    const why = t => { const w = M.whyPlain(t); return w.length ? `<span class="note">Why today: ${esc(andList(w))}.</span>` : ""; };
+    const pick = (arr, k = 0) => arr[(M.dayIdx + k) % arr.length];
+    const doV = t => [S.themeDo[t], ...(S.themeDoV[t] || [])], guardV = t => [S.themeGuard[t], ...(S.themeGuardV[t] || [])];
+    const HEAD_T1 = (t => t[0].toUpperCase() + t.slice(1))(pick(S.themesV[T1] || [S.themes[T1]]));
+    const LEDE_OPEN = `Your number today is ${M.num.personalDay}: ${L.numerology[M.num.personalDay].split(".")[0].toLowerCase()}.`;
     const hardish = (p, asp) => ["square", "opposite"].includes(asp) || (asp === "conjunct" && ["Saturn", "Mars", "Pluto", "Uranus", "Neptune"].includes(p));
-    const good = [`${esc(S.themeDo[T1])} ${why(T1)}`];
-    if (T2) good.push(`${esc(S.themeDo[T2])} ${why(T2)}`);
+    const good = [`${esc(pick(doV(T1)))} ${why(T1)}`];
+    if (T2) good.push(`${esc(pick(doV(T2), 1))} ${why(T2)}`);
     if (S.gods[M.god]) good.push(`It's also a good day for <b>${S.gods[M.god]}</b>.`);
-    const soft = M.asp.filter(a => a.t !== "Moon" && ["trine", "sextile"].includes(a.aspect) && S.softPlanet[a.t]).slice(0, 1);
+    const FASTP = ["Sun", "Mercury", "Venus", "Mars"], live = a => FASTP.includes(a.t) || (["Jupiter", "Saturn"].includes(a.t) && a.orb < 0.25);
+    const soft = M.asp.filter(a => a.t !== "Moon" && live(a) && ["trine", "sextile"].includes(a.aspect) && S.softPlanet[a.t]).slice(0, 1);
     soft.forEach(a => good.push(`${S.softPlanet[a.t]}`));
     // go-easy list
     const easy = [];
-    const seenP = new Set(); M.asp.filter(a => a.t !== "Moon" && ["square", "opposite"].includes(a.aspect) && S.hardPlanet[a.t] && !seenP.has(a.t) && seenP.add(a.t)).slice(0, 2).forEach(a => easy.push(`<b>${S.hardPlanet[a.t][0]}</b> ${S.hardPlanet[a.t][1]} <span class="note">It mostly touches ${S.points[a.n] || nm(a.n)}.</span>`));
+    const seenP = new Set(); M.asp.filter(a => a.t !== "Moon" && live(a) && ["square", "opposite"].includes(a.aspect) && S.hardPlanet[a.t] && !seenP.has(a.t) && seenP.add(a.t)).slice(0, 2).forEach(a => easy.push(`<b>${S.hardPlanet[a.t][0]}</b> ${S.hardPlanet[a.t][1]} <span class="note">It mostly touches ${S.points[a.n] || nm(a.n)}.</span>`));
     if (M.rel === "Clash" || M.rel === "Harm") easy.push(`<b>Arguments with someone close.</b> Today has a little friction in it for you, so small things can blow up. Listen first, answer later.`);
-    if (M.newCenters.includes("SolarPlexus")) easy.push(`<b>Big decisions in the heat of the moment.</b> Your feelings run in waves for a few days, so what feels certain tonight may look different tomorrow. Sleep on it.`);
-    { const g = S.themeGuard[T1]; const i = g.indexOf(". "); easy.push(i > 0 ? `<b>${esc(g.slice(0, i + 1))}</b> ${esc(g.slice(i + 2))}` : esc(g)); }
+    if (M.fastCenters.includes("SolarPlexus")) easy.push(`<b>Big decisions in the heat of the moment.</b> Your feelings run in waves for a few days, so what feels certain tonight may look different tomorrow. Sleep on it.`);
+    if (M.bio.physical <= -0.8) easy.unshift(`<b>Pushing your body.</b> Your physical energy is near the low point of its monthly cycle. A walk and an early night help more than a hard workout.`);
+    { const g = pick(guardV(T1)); const i = g.indexOf(". "); easy.push(i > 0 ? `<b>${esc(g.slice(0, i + 1))}</b> ${esc(g.slice(i + 2))}` : esc(g)); }
     // best times
     const times = [];
     M.contacts.filter(c => !c.txt.startsWith("Moon meets")).slice(0, 4).forEach(c => {
@@ -170,6 +230,11 @@
     const nextBig = U ? U.next.slice(0, 2) : [];
     // upcoming week
     const week = M.upcoming.filter(u => u.date - M.start < 8 * 86400e3).slice(0, 5).map(u => { const pt = cap(S.points[u.n] || nm(u.n)); const h = hardish(u.t, u.aspect); const txt = h ? (S.hardPlanet[u.t] ? `watch for ${S.hardPlanet[u.t][0].toLowerCase().replace(/\.$/, "")}. ${S.hardPlanet[u.t][1]}` : "a tense day.") : (S.softPlanet[u.t] || "a helpful day."); return `<li><span class="t">${tf(u.date, { weekday: "short", day: "numeric", month: "short" })}</span><span><b>${esc(pt)}:</b> ${txt}</span></li>`; }).join("");
+    let h1 = `${esc(HEAD_T1)}${T2 ? `, <em>with room for ${esc(L.themes[T2].label.toLowerCase())}</em>` : ""}.`;
+    let lede = `${esc(LEDE_OPEN)} The Moon is in ${E.SIGNS[moonSignIdx]}, so expect ${esc(S.moonMood[moonSignIdx])}.`;
+    let goodL = good, easyL = easy.slice(0, 3), timesL = times;
+    const E_ = P && P.essential;
+    if (E_) { h1 = `${E_.title}${E_.em ? ` <em>${E_.em}</em>` : ""}`; lede = E_.lede; goodL = E_.good; easyL = E_.easy; timesL = E_.times || []; }
     const app = $("#app");
     app.innerHTML = `
 ${modeSwitch()}
@@ -177,17 +242,18 @@ ${modeSwitch()}
   <svg class="mandala" viewBox="0 0 480 480" aria-hidden="true"><g id="mand"></g></svg>
   <div>
     <div class="eyebrow">✦ Your day · ${esc(profile.name)} ✦</div>
-    <h1 style="margin-top:10px">${esc(S.themes[T1][0].toUpperCase() + S.themes[T1].slice(1))}${T2 ? `, <em>with room for ${esc(L.themes[T2].label.toLowerCase())}</em>` : ""}.</h1>
-    <p class="lede">Your number today is ${M.num.personalDay}: ${esc(L.numerology[M.num.personalDay].split(".")[0].toLowerCase())}. The Moon is in ${E.SIGNS[moonSignIdx]}, so expect ${esc(S.moonMood[moonSignIdx])}.${isToday ? "" : `<br><span class="note">You're looking at ${fmtDate(M.y, M.m, M.d, { weekday: "long", day: "numeric", month: "long" })}.</span>`}</p>
+    <h1 style="margin-top:10px">${h1}</h1>
+    <p class="lede">${lede}${isToday ? "" : `<br><span class="note">You're looking at ${fmtDate(M.y, M.m, M.d, { weekday: "long", day: "numeric", month: "long" })}.</span>`}</p>
+    ${E_ ? pubBadge() : ""}
   </div>
 </header>
 <section class="grid2">
-  <div class="panel"><div class="head"><h2>Good for</h2><span class="eyebrow">today</span></div><ul class="list lean">${good.map(x => `<li><span>${x}</span></li>`).join("")}</ul></div>
-  <div class="panel"><div class="head"><h2>Go easy on</h2><span class="eyebrow">today</span></div><ul class="list guard">${easy.slice(0, 3).map(x => `<li><span>${x}</span></li>`).join("")}</ul></div>
+  <div class="panel"><div class="head"><h2>Good for</h2><span class="eyebrow">today</span></div><ul class="list lean">${goodL.map(x => `<li><span>${x}</span></li>`).join("")}</ul></div>
+  <div class="panel"><div class="head"><h2>Go easy on</h2><span class="eyebrow">today</span></div><ul class="list guard">${easyL.map(x => `<li><span>${x}</span></li>`).join("")}</ul></div>
 </section>
 ${deep("good")}
-${times.length ? `<section class="panel"><div class="head"><h2>Moments to notice</h2><span class="eyebrow">${esc(M.home.name)} time</span></div>
-  <ul class="rows">${times.map(([t, x, hard]) => `<li><span class="t">${t}</span><span>${hard ? "<b>" : ""}${x}${hard ? "</b>" : ""}</span></li>`).join("")}</ul></section>` : ""}
+${timesL.length ? `<section class="panel"><div class="head"><h2>Moments to notice</h2><span class="eyebrow">${esc(M.home.name)} time</span></div>
+  <ul class="rows">${timesL.map(([t, x, hard]) => `<li><span class="t">${t}</span><span>${hard ? "<b>" : ""}${x}${hard ? "</b>" : ""}</span></li>`).join("")}</ul></section>` : ""}
 ${deep("times")}
 <section class="grid2">
   <div class="panel"><div class="head"><h2>The Moon</h2><span class="eyebrow">${ph ? esc(ph) : ""}</span></div>
@@ -224,8 +290,14 @@ ${Z.peopleHTML(zctx(M), true)}
   function render() {
     const M = dayModel(...sel);
     $("#dlabel").textContent = fmtDate(M.y, M.m, M.d, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-    $("#datepick").value = `${M.y}-${String(M.m).padStart(2, "0")}-${String(M.d).padStart(2, "0")}`;
-    if (profile.mode === "simple") return renderSimple(M);
+    const ds = `${M.y}-${String(M.m).padStart(2, "0")}-${String(M.d).padStart(2, "0")}`;
+    $("#datepick").value = ds;
+    const P = profile.rkey ? pubMem[profile.rkey + ds] || null : null;
+    if (profile.rkey && !P) loadPub(ds).then(x => { if (x && sel && sel.join() === [M.y, M.m, M.d].join()) { const y = scrollY; render(); scrollTo({ top: y }); } });
+    if (profile.mode === "simple") return renderSimple(M, P);
+    renderFull(M, P);
+  }
+  function renderFull(M, P) {
     const T1 = M.ranked[0] ? L.themes[M.ranked[0][0]] : L.themes.Reflection, T2 = M.ranked[1] ? L.themes[M.ranked[1][0]] : null;
     const topCaution = M.cautions[0];
     const typeInfo = L.types[natal.type] || ["", ""];
@@ -233,11 +305,14 @@ ${Z.peopleHTML(zctx(M), true)}
     $("#dlabel").textContent = fmtDate(M.y, M.m, M.d, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
     $("#datepick").value = `${M.y}-${String(M.m).padStart(2, "0")}-${String(M.d).padStart(2, "0")}`;
     const agreeN = M.ranked[0] ? M.systemsPer(M.ranked[0][0]).length : 0;
-    const lean = [`<b>${T1.lean.split(":")[0]}</b>${T1.lean.includes(":") ? ":" + T1.lean.split(":").slice(1).join(":") : ""}`];
-    if (T2) lean.push(T2.lean);
-    lean.push(`<b>${typeInfo[0]}.</b> ${typeInfo[1]}`);
+    const D_ = P && P.deeper;
+    const pick = (arr, k = 0) => arr[(M.dayIdx + k) % arr.length];
+    T1.leanEm = pick(T1.leanV || [T1.lean]);
+    const lean = [`<b>${esc(T1.label)}:</b> ${esc(T1.leanEm)} <span class="note">${esc(M.drivers(M.ranked[0]?.[0]).replace(/^ \(|\)$/g, ""))}</span>`];
+    if (T2) lean.push(`<b>${esc(T2.label)}:</b> ${esc(pick(T2.leanV || [T2.lean], 1))} <span class="note">${esc(M.drivers(M.ranked[1][0]).replace(/^ \(|\)$/g, ""))}</span>`);
+    if (["Action", "Change", "Resources"].includes(M.ranked[0]?.[0])) lean.push(`<b>${typeInfo[0]}.</b> ${typeInfo[1]}`);
     const guard = M.cautions.slice(0, 2).map(c => `<b>${c.caution[0].toUpperCase() + c.caution.slice(1)}.</b> <span class="note">${esc(c.txt)}</span>`);
-    guard.push(T1.guard);
+    guard.push(pick(T1.guardV || [T1.guard]));
     const hdNotes = [];
     M.completed.forEach(c => {
       const by = Object.entries(M.trAct).filter(([k, v]) => c.includes(v.gate) && !natal.gates.has(v.gate)).map(([k, v]) => `${k} ${v.gate}.${v.line}`);
@@ -257,31 +332,32 @@ ${modeSwitch()}
   <svg class="mandala" viewBox="0 0 480 480" aria-hidden="true"><g id="mand"></g></svg>
   <div>
     <div class="eyebrow">✦ The sky of the day · for ${esc(profile.name)} ✦</div>
-    <h1 style="margin-top:10px">${esc(T1.label)}${T2 ? ` and ${esc(T2.label.toLowerCase())}` : ""}. <em>${topCaution ? `Lean in, but watch for ${esc(topCaution.caution.split(" (")[0])}.` : esc(T1.lean)}</em></h1>
-    <p class="lede">${agreeN >= 2 ? `${agreeN} separate systems point at <b>${esc(T1.label.toLowerCase())}</b> today.` : `The systems scatter today; no single theme dominates.`} ${M.cautions.length ? `${M.cautions.length} signal${M.cautions.length > 1 ? "s" : ""} call${M.cautions.length > 1 ? "" : "s"} for care.` : "Few hard edges in the sky."} ${isToday ? "" : `<br><span class="note">You're looking at ${fmtDate(M.y, M.m, M.d, { day: "numeric", month: "long", year: "numeric" })}.</span>`}</p>
+    <h1 style="margin-top:10px">${D_ ? `${D_.title}${D_.em ? ` <em>${D_.em}</em>` : ""}` : `${esc(T1.label)}${T2 ? ` and ${esc(T2.label.toLowerCase())}` : ""}. <em>${topCaution && topCaution.w >= 1 ? `Lean in, but watch for ${esc(topCaution.caution.split(" (")[0])}.` : esc(T1.leanEm)}</em>`}</h1>
+    <p class="lede">${D_ ? D_.lede : `${agreeN >= 2 ? `${agreeN} separate systems point at <b>${esc(T1.label.toLowerCase())}</b> today${M.drivers(M.ranked[0][0])}.` : `The systems scatter today; no single theme dominates.`} ${M.cautions.length ? `${M.cautions.length} signal${M.cautions.length > 1 ? "s" : ""} call${M.cautions.length > 1 ? "" : "s"} for care.` : "Few hard edges in the sky."}`} ${isToday ? "" : `<br><span class="note">You're looking at ${fmtDate(M.y, M.m, M.d, { day: "numeric", month: "long", year: "numeric" })}.</span>`}</p>
+    ${D_ ? pubBadge() : ""}
   </div>
 </header>
 ${profile.link && isToday ? `<a class="cta" data-deep="good" href="${esc(profile.link)}" target="_blank" rel="noopener">✦ Read today's written reading</a>` : ""}
 <section class="grid2" data-deep="good">
-  <div class="panel"><div class="head"><h2>Lean into</h2><span class="eyebrow">today</span></div><ul class="list lean">${lean.map(x => `<li><span>${x}</span></li>`).join("")}</ul></div>
-  <div class="panel"><div class="head"><h2>Guard against</h2><span class="eyebrow">today</span></div><ul class="list guard">${guard.map(x => `<li><span>${x}</span></li>`).join("")}</ul></div>
+  <div class="panel"><div class="head"><h2>Lean into</h2><span class="eyebrow">today</span></div><ul class="list lean">${(D_ ? D_.lean : lean).map(x => `<li><span>${x}</span></li>`).join("")}</ul></div>
+  <div class="panel"><div class="head"><h2>Guard against</h2><span class="eyebrow">today</span></div><ul class="list guard">${(D_ ? D_.guard : guard).map(x => `<li><span>${x}</span></li>`).join("")}</ul></div>
 </section>
 <div class="orn">as above</div>
 <section class="panel" data-deep="times">
   <div class="head"><h2>The Moon's path</h2><span class="eyebrow">${esc(profile.tz.split("/").pop().replace("_", " "))} time</span></div>
   <div class="scroll"><div class="tl" id="tl" style="min-width:540px"></div></div>
-  <ul class="rows">${M.moonTl.map((s, i) => { const e = M.moonTl[i + 1] ? M.moonTl[i + 1].min : 1440; return `<li><span class="t">${minToHM(s.min)}–${minToHM(e)}</span><span>Moon in gate ${s.gate}, ${esc(L.gates[s.gate])}${natal.gates.has(s.gate) ? " <b>(your gate)</b>" : ""}${(() => { const ch = E.CHANNELS.find(c => c.includes(s.gate) && natal.gates.has(c[0] === s.gate ? c[1] : c[0])); return ch ? `. Completes ${ch.join("–")} ${L.channels[ch.join("-")]}.` : "."; })()}</span></li>`; }).join("")}
-  ${M.contacts.map(c => `<li><span class="t">~${minToHM(c.min)}</span><span>${c.hard ? "<b>" : ""}${esc(c.txt)}${c.hard ? "</b>" : ""}</span></li>`).join("")}</ul>
+  <ul class="rows">${D_ && D_.times && D_.times.length ? D_.times.map(([t, x]) => `<li><span class="t">${t}</span><span>${x}</span></li>`).join("") : M.moonTl.map((s, i) => { const e = M.moonTl[i + 1] ? M.moonTl[i + 1].min : 1440; return `<li><span class="t">${minToHM(s.min)}–${minToHM(e)}</span><span>Moon in gate ${s.gate}, ${esc(L.gates[s.gate])}${natal.gates.has(s.gate) ? " <b>(your gate)</b>" : ""}${(() => { const ch = E.CHANNELS.find(c => c.includes(s.gate) && natal.gates.has(c[0] === s.gate ? c[1] : c[0])); return ch ? `. Completes ${ch.join("–")} ${L.channels[ch.join("-")]}.` : "."; })()}</span></li>`; }).join("")}
+  ${D_ && D_.times && D_.times.length ? "" : M.contacts.map(c => `<li><span class="t">~${minToHM(c.min)}</span><span>${c.hard ? "<b>" : ""}${esc(c.txt)}${c.hard ? "</b>" : ""}</span></li>`).join("")}</ul>
 </section>
 <section class="panel" data-deep="good">
   <div class="head"><h2>Where the oracles agree</h2><span class="eyebrow">${M.sig.length} signals</span></div>
   <div class="scroll"><table class="matrix"><thead><tr><th>System</th><th>Signal</th><th>Theme</th></tr></thead><tbody>
   ${M.sig.map(s => `<tr><td>${s.sys}</td><td>${esc(s.txt)}</td><td><span class="chip ${s.hard ? "warn" : s.theme === M.ranked[0]?.[0] ? "ok" : "mute"}">${esc(L.themes[s.theme]?.label || "—")}</span></td></tr>`).join("")}
   </tbody></table></div>
-  <div class="bars">${M.ranked.map(([t, n]) => `<div class="r"><span>${L.themes[t].label}</span><div class="track"><i style="width:${n / M.sig.length * 100}%"></i></div><span class="note">${n}</span></div>`).join("")}</div>
+  <div class="bars">${M.ranked.map(([t, n]) => `<div class="r"><span>${L.themes[t].label}</span><div class="track"><i style="width:${n / M.ranked.reduce((a, r) => a + r[1], 0) * 100}%"></i></div><span class="note">${n}</span></div>`).join("")}</div>
   <div class="verdict">
-    <div class="box agree"><h3>Agreement</h3><p>${agreeN >= 2 ? `${M.systemsPer(M.ranked[0][0]).join(", ")} all land on ${esc(T1.label.toLowerCase())}. Treat it as the theme of the day.` : "No two systems agree strongly. Treat today as open."}</p></div>
-    <div class="box clash"><h3>Tension</h3><p>${(() => { const act = ["Action", "Change", "Resources"].includes(M.ranked[0]?.[0]); if (act && ["Generator", "Projector", "Reflector"].includes(natal.type)) return `The sky pushes toward ${esc(T1.label.toLowerCase())}, while your ${natal.type} strategy says <b>${typeInfo[0].toLowerCase()}</b>. Don't start new things; respond fully to what comes.`; if (M.cautions.length) return `${esc(M.cautions[0].txt)} pulls against the main theme. Go ahead, at a pace your body agrees with.`; return "Little conflict between the systems today."; })()}</p></div>
+    ${D_ && D_.agree && D_.agree[1] ? `<div class="box agree"><h3>${D_.agree[0] || "Agreement"}</h3><p>${D_.agree[1]}</p></div><div class="box clash"><h3>${(D_.tension || [])[0] || "Tension"}</h3><p>${(D_.tension || [])[1] || ""}</p></div>` : `<div class="box agree"><h3>Agreement</h3><p>${agreeN >= 2 ? `${M.systemsPer(M.ranked[0][0]).join(", ")} all land on ${esc(T1.label.toLowerCase())}. Treat it as the theme of the day.` : "No two systems agree strongly. Treat today as open."}</p></div>
+    <div class="box clash"><h3>Tension</h3><p>${(() => { const act = ["Action", "Change", "Resources"].includes(M.ranked[0]?.[0]); if (act && ["Generator", "Projector", "Reflector"].includes(natal.type)) return `The sky pushes toward ${esc(T1.label.toLowerCase())}, while your ${natal.type} strategy says <b>${typeInfo[0].toLowerCase()}</b>. Don't start new things; respond fully to what comes.`; if (M.cautions.length) return `${esc(M.cautions[0].txt)} pulls against the main theme. Go ahead, at a pace your body agrees with.`; return "Little conflict between the systems today."; })()}</p></div>`}
   </div>
 </section>
 <section class="panel" data-deep="times">
@@ -453,7 +529,7 @@ ${Z.peopleHTML(zctx(M), false)}
     const pick = () => { const v = sel.value.trim().toLowerCase(); if (!v) return; const c = CITIES.find(c => cityLabel(c).toLowerCase() === v) || CITIES.filter(c => c[0].toLowerCase() === v.split(",")[0].trim()).at(0); if (c) { $("#f-lat").value = c[1]; $("#f-lon").value = c[2]; $("#f-btz").value = c[3]; } };
     sel.oninput = pick; sel.onchange = pick; sel.value = "";
     const p = profile || {};
-    $("#f-name").value = p.name || ""; $("#f-date").value = p.date || ""; $("#f-time").value = p.time || ""; $("#f-lat").value = p.lat ?? ""; $("#f-lon").value = p.lon ?? ""; $("#f-btz").value = p.btz || ""; $("#f-tz").value = p.tz || Intl.DateTimeFormat().resolvedOptions().timeZone; $("#f-link").value = p.link || ""; $("#f-mode").value = p.mode || (first ? "simple" : "full");
+    $("#f-name").value = p.name || ""; $("#f-date").value = p.date || ""; $("#f-time").value = p.time || ""; $("#f-lat").value = p.lat ?? ""; $("#f-lon").value = p.lon ?? ""; $("#f-btz").value = p.btz || ""; $("#f-tz").value = p.tz || Intl.DateTimeFormat().resolvedOptions().timeZone; $("#f-link").value = p.link || ""; $("#f-rkey").value = p.rkey || localStorage.getItem(RKEY) || ""; $("#f-mode").value = p.mode || (first ? "simple" : "full");
     $("#cancelSetup").hidden = !!first;
     $("#copyCode").disabled = $("#shareCode").disabled = !profile; $("#f-code").value = ""; $("#codeMsg").textContent = "";
     $("#checkLine").textContent = profile ? `This device: ${profile.name}, check code ${checkCode(profile)}, ${profile.mode === "simple" ? "Essential" : "Deeper"} style, version ${VERSION}. The other device should show the same check code.` : "";
@@ -462,7 +538,7 @@ ${Z.peopleHTML(zctx(M), false)}
   }
   $("#setupForm").addEventListener("submit", e => {
     e.preventDefault();
-    const p = { name: $("#f-name").value.trim(), date: $("#f-date").value, time: $("#f-time").value, lat: +$("#f-lat").value, lon: +$("#f-lon").value, btz: $("#f-btz").value.trim(), tz: $("#f-tz").value.trim(), link: $("#f-link").value.trim(), mode: $("#f-mode").value };
+    const p = { name: $("#f-name").value.trim(), date: $("#f-date").value, time: $("#f-time").value, lat: +$("#f-lat").value, lon: +$("#f-lon").value, btz: $("#f-btz").value.trim(), tz: $("#f-tz").value.trim(), link: $("#f-link").value.trim(), mode: $("#f-mode").value, rkey: $("#f-rkey").value.trim() || undefined };
     try { new Intl.DateTimeFormat("en", { timeZone: p.btz }); new Intl.DateTimeFormat("en", { timeZone: p.tz }); } catch (err) { alert("Time zone not recognised. Use a name like Europe/Paris."); return; }
     profile = p; save(p); $("#setup").close(); start();
   });
