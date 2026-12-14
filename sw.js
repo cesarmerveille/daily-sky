@@ -4,7 +4,7 @@
    - Versioned files (?v=N) never change, so they come straight from the cache: instant start.
    - Fonts: cached copy first, refreshed in the background.
    Bump VERSION together with ?v= in index.html and VERSION in app.js. */
-const VERSION = 13;
+const VERSION = 14;
 const CACHE = "dailysky-v" + VERSION;
 const V = "?v=" + VERSION;
 const ASSETS = ["./", "index.html", "style.css" + V, "app.js" + V, "cities.js" + V, "engine.js" + V, "lore.js" + V, "chinese.js" + V,

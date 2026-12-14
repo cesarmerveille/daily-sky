@@ -170,3 +170,4 @@ details.person p{margin:8px 0}
 .sync{border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;margin:4px 0 0}
 .sync legend{font:400 .72rem var(--caps);letter-spacing:.14em;text-transform:uppercase;color:var(--brass);padding:0 6px}
 .actions.left{justify-content:flex-start;flex-wrap:wrap;align-items:center}
+.pubbadge{margin:10px 0 0;font:400 .7rem var(--caps);letter-spacing:.14em;text-transform:uppercase;color:var(--brass)}

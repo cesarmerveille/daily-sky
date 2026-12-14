@@ -135,3 +135,44 @@ Object.assign(LORE.simple, {
   sysPlain: { "Astrology": "the planets", "Human Design": "your energy map", "Numerology": "your number for the day", "BaZi": "the Chinese calendar", "I Ching": "the I Ching", "Moon": "the Moon" }
 });
 if (typeof module === "object") module.exports = LORE;
+/* Variety (v14): several wordings per theme. The app picks by date, so a theme that returns on consecutive days
+   is said differently, and the drivers named in "Why today" change with the sky. First entry = original wording. */
+Object.assign(LORE.simple, {
+  themesV: {
+    Action: ["a day for doing", "a day to move things forward", "a day for getting your hands dirty"],
+    Resources: ["a day for money and practical matters", "a day to sort out what you own and earn", "a day for practical, bottom-line thinking"],
+    Connection: ["a day for people and closeness", "a day to lean on the people you love", "a day where the people around you matter most"],
+    Expression: ["a day for talking, writing and creating", "a day to say what you mean", "a day for ideas and good conversations"],
+    Structure: ["a day for order and getting things done", "a day to put things in their place", "a steady, sensible day"],
+    Change: ["a day for something new", "a day to shake up a routine", "a restless day that wants a change of scene"],
+    Reflection: ["a quiet, inward day", "a day to slow down and listen inward", "a day for rest and second thoughts"]
+  },
+  themeDoV: {
+    Action: ["Train, clean, build or fix something with your hands. Physical effort settles you more than thinking about it.", "Pick the one task you keep postponing and give it the first hour of your day. Momentum comes from starting."],
+    Resources: ["Look at one money question you've been avoiding: a subscription, a bill, a price you should raise. Ten minutes is enough.", "Think about what your time is worth. Ask for fair pay, say no to unpaid favours, or sell something you no longer use."],
+    Connection: ["Do something kind without being asked: cook for someone, send a voice note, offer help. Small gestures land well today.", "Have the honest, warm conversation you've been postponing with a partner, friend or family member."],
+    Expression: ["Write something down: a journal page, a plan, a message to someone you admire. Putting it into words makes it real.", "Share your work or your opinion with someone who can use it. A short, clear message beats a long one."],
+    Structure: ["Clear your desk, your inbox or one drawer. Order on the outside quickly brings calm on the inside.", "Look at your calendar for the coming week and cut one thing that doesn't need to be there."],
+    Change: ["Go somewhere you haven't been for a while, or invite someone new into your plans. Fresh input brings fresh ideas.", "Question one rule you follow out of habit. Keep it if it serves you, drop it if it doesn't."],
+    Reflection: ["Take a slow walk without your phone and let your thoughts settle. The answer you need may simply turn up.", "Go to bed earlier, eat simply and keep the evening quiet. Recovery is productive today."]
+  },
+  themeGuardV: {
+    Action: ["Rushing. Speed causes small accidents and sharp words today; do one thing at a time.", "Overtraining or overworking. Stop while you still have energy left."],
+    Resources: ["Impulse buys. Put anything non-essential in the basket and decide tomorrow.", "Lending or borrowing in a hurry. Get the details clear first, even with friends."],
+    Connection: ["Saying yes just to please. A kind no is better than a resentful yes.", "Reading too much into one message or one look. Ask instead of guessing."],
+    Expression: ["Sending something in the heat of the moment. Write it, then reread it in an hour.", "Talking over people. Today you learn more by listening than by explaining."],
+    Structure: ["Perfectionism. Good enough and finished beats perfect and stuck.", "Filling every hour. Leave some space in the day, or the plan will break."],
+    Change: ["Changing everything at once. Pick one thing to try, and keep the rest steady.", "Restlessness turned into scrolling. If you need novelty, go outside and find it for real."],
+    Reflection: ["Withdrawing so far that people worry. Tell them you need some quiet.", "Overthinking. If a thought keeps looping, write it down and leave it on the page."]
+  },
+  moonTheme: ["Action", "Resources", "Expression", "Connection", "Expression", "Structure", "Connection", "Change", "Change", "Structure", "Change", "Reflection"]
+});
+for (const [k, v] of Object.entries({
+  Action: [["Finish what's in motion: one real step on a project you've already said yes to.", "Pushing things you never responded to."], ["Move your body first, then the work.", "Mistaking restlessness for a signal to start something new."]],
+  Resources: [["Check the numbers behind a decision: costs, rates, what it really takes.", "Paying for comfort with money you'd rather keep."], ["Negotiate or ask for what your work is worth.", "Saying yes to the deal before you've read the small print."]],
+  Connection: [["Spend real time with one person rather than a little with many.", "Fixing other people's problems for them."], ["Repair one small misunderstanding.", "Needing reassurance from everyone at once."]],
+  Expression: [["Draft, record or present something; the words come easily.", "Over-explaining a decision you're still unsure of."], ["Teach someone what you know.", "Arguing to win instead of to understand."]],
+  Structure: [["Put one system in place that saves you time every week.", "Treating every task as urgent."], ["Keep the promises you already made, and only those.", "Judging yourself by output alone."]],
+  Change: [["Run a small experiment: new route, new tool, new question.", "Quitting something on a bad day."], ["Let go of one habit that has gone stale.", "Novelty for its own sake."]],
+  Reflection: [["Study, read, rest. Let the mind digest instead of chasing.", "Escaping into fog instead of deciding."], ["Journal the question you keep circling.", "Isolating when you actually need help."]]
+})) { const t = LORE.themes[k]; t.leanV = [t.lean, ...v.map(x => x[0])]; t.guardV = [t.guard, ...v.map(x => x[1])]; }
