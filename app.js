@@ -17,7 +17,7 @@
   const save = p => { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch (e) { } };
   let profile = load(), natal = null, natalBZ = null;
   // URL #setup=... lets the profile travel in a link that never reaches a server
-  const VERSION = 14;
+  const VERSION = 15;
   // Transfer code: profile + people list, base64 text. Travels only by copy/paste or in a link's #hash, never to a server.
   const encodeCode = () => btoa(encodeURIComponent(JSON.stringify({ v: 1, profile, people: ZODIAC.people.load() })));
   function applyCode(txt) {
